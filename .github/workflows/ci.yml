@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  contracts:
+    name: Contracts (Foundry)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Check for a Foundry project
+        id: check
+        run: |
+          if [ -f contracts/foundry.toml ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Foundry
+        if: steps.check.outputs.present == 'true'
+        uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Build and test
+        if: steps.check.outputs.present == 'true'
+        working-directory: contracts
+        run: |
+          forge build --sizes
+          forge test -vvv
+
+      - name: Nothing to test yet
+        if: steps.check.outputs.present != 'true'
+        run: echo "No contracts/foundry.toml yet; skipping."
+
+  backend:
+    name: Backend (Java 21)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find the build tool
+        id: check
+        run: |
+          if [ -f backend/gradlew ]; then
+            echo "tool=gradle" >> "$GITHUB_OUTPUT"
+          elif [ -f backend/mvnw ]; then
+            echo "tool=maven" >> "$GITHUB_OUTPUT"
+          else
+            echo "tool=none" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Java 21
+        if: steps.check.outputs.tool != 'none'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: ${{ steps.check.outputs.tool }}
+
+      - name: Test with Gradle
+        if: steps.check.outputs.tool == 'gradle'
+        working-directory: backend
+        run: |
+          chmod +x gradlew
+          ./gradlew test --no-daemon
+
+      - name: Test with Maven
+        if: steps.check.outputs.tool == 'maven'
+        working-directory: backend
+        run: |
+          chmod +x mvnw
+          ./mvnw -B verify
+
+      - name: Nothing to test yet
+        if: steps.check.outputs.tool == 'none'
+        run: echo "No backend build yet; skipping."

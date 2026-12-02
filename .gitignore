@@ -1,0 +1,26 @@
+# Secrets
+.env
+*.key
+keystore/
+
+# Java (Gradle or Maven)
+backend/build/
+backend/.gradle/
+backend/target/
+*.class
+
+# Foundry
+contracts/out/
+contracts/cache/
+contracts/broadcast/*/31337/
+contracts/broadcast/**/dry-run/
+
+# Dashboard (later)
+node_modules/
+dist/
+
+# IDE and OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
