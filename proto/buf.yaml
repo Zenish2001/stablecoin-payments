@@ -1,0 +1,11 @@
+# Buf configuration for every interface between services.
+# CI runs `buf lint` and `buf breaking` against main on every pull request.
+version: v2
+modules:
+  - path: .
+lint:
+  use:
+    - STANDARD
+breaking:
+  use:
+    - FILE

@@ -1,0 +1,29 @@
+syntax = "proto3";
+
+package stablecoin.v1;
+
+import "stablecoin/v1/money.proto";
+
+// Interface 7. Owned by Track A (payments), read by Track B to build the
+// proof-of-reserves Merkle sum tree.
+service LedgerService {
+  rpc GetBalanceSnapshot(GetBalanceSnapshotRequest) returns (GetBalanceSnapshotResponse);
+}
+
+message GetBalanceSnapshotRequest {
+  // Ledger position to snapshot; 0 means the latest entry.
+  uint64 at_entry_id = 1;
+}
+
+message GetBalanceSnapshotResponse {
+  uint64 at_entry_id = 1;
+  // SHA-256 of the ledger head at that position (hash-chained ledger).
+  string head_hash = 2;
+  repeated CustomerBalance balances = 3;
+  Amount total_liabilities = 4;
+}
+
+message CustomerBalance {
+  string customer_id = 1;
+  Amount balance = 2;
+}

@@ -1,8 +1,8 @@
 # Stablecoin Payments Platform
 
-A stablecoin payments platform: an API takes payment requests, moves a test stablecoin on Sepolia, records every payment in a double-entry ledger, reconciles that ledger with the blockchain every night, and checks risk before any money moves.
+A production-style stablecoin payments platform: six services in five languages (Java, Go, Python, TypeScript, Solidity), joined by Kafka and gRPC and deployed on Kubernetes. An API takes payment requests, checks risk, collects two on-chain approvals, settles a test stablecoin on Sepolia and Base Sepolia, records every step in a hash-chained double-entry ledger, reconciles the ledger with both chains, and publishes a proof of reserves.
 
-The project name is a placeholder; the team picks the final name at kickoff, and the repository can be renamed then.
+The project name is a placeholder; the team picks the final name at kickoff.
 
 ## Status
 
@@ -10,39 +10,55 @@ The project name is a placeholder; the team picks the final name at kickoff, and
 | --- | --- |
 | Kickoff | Dec 6, 2026 |
 | Design review | Dec 13, 2026 |
+| Stubbed payment runs end to end | Dec 27, 2026 |
 | Version 1 release | Jan 6, 2027 |
-| Version 2 release (all upgrades) | Jan 31, 2027 |
+| Feature freeze | Jan 28, 2027 |
+| Version 2 release, final demo | Jan 31, 2027 |
 
 ## Repository layout
 
 | Folder | What lives there | Track |
 | --- | --- | --- |
-| `contracts/` | Test stablecoin (Solidity, Foundry, OpenZeppelin) | B |
-| `backend/` | One Spring Boot app with modules: `payments`, `ledger`, `chain`, `risk` | A, B, C |
-| `docs/` | Design doc and decision records | All |
-| `infra/` | Deployment scripts (later) | All |
-| `docker-compose.yml` | Local stack; for now just PostgreSQL | All |
+| `services/payments/` | Payments API, state machine, double-entry ledger, outbox (Java 25, Spring Boot 4) | A |
+| `services/chain/` | Chain indexer, reconciler, proof of reserves (Go, go-ethereum) | B |
+| `contracts/` | Test stablecoin, deposit forwarders, reserve root (Solidity, Foundry) | B |
+| `web/` | Dashboard (Next.js, viem); pages owned per track | B shell, all |
+| `services/risk/` | Risk check: rules, sanctions, ML score (Python, gRPC) | C |
+| `services/signer/` | Safe 2-of-3 execution and Approvals API (Python) | C |
+| `services/assistant/` | Read-only MCP server and LLM agent (Python) | C |
+| `proto/` | Protobuf for every interface, checked by Buf | Shared |
+| `docs/` | Design doc, `openapi.yaml`, decision records | Shared |
+| `deploy/` | OpenTelemetry config, Helm umbrella chart, Terraform | A |
+| `docker-compose.yml` | Local stack: PostgreSQL 18, Kafka, OpenTelemetry collector, Jaeger | A |
 
 ## Tracks and owners (confirm at kickoff)
 
-| Track | Owner | Owns |
+| Track | Owner | Hard problem |
 | --- | --- | --- |
-| A. Ledger and payments API | Zenish | Double-entry ledger, payments API, idempotency, payment states, outbox; integration lead |
-| B. Chain and settlement | Palak | Test stablecoin, Sepolia deployment, chain listener, nightly reconciliation |
-| C. Risk and compliance | Krishna | Sanctions screening, limits, approval rules, delegation check, kill switch, signer |
+| A. Payments core and platform | Zenish | Every payment is processed effectively once and the ledger is provably untampered, even when a service crashes |
+| B. Chain and settlement | Palak | Two chains, the ledger and the published reserves always agree, even through reorganizations |
+| C. Risk, approvals and AI | Krishna | No payout leaves without a risk score and two human signatures, and a hacked service cannot change that |
 
 ## Getting started
 
-You need JDK 21, Docker, Foundry, Git and the GitHub CLI (`gh`).
+You need JDK 25 (Temurin), Go, Python with uv, Node.js 22, Foundry, Docker, Git and the GitHub CLI (`gh`). Everyone installs all of them, because everyone reviews another track.
 
 ```
-git clone <repo url>
+git clone https://github.com/Zenish2001/stablecoin-payments.git
 cd stablecoin-payments
-cp .env.example .env      # fill in your own values; never commit .env
-docker compose up -d      # starts PostgreSQL on port 5432
+cp .env.example .env      # fill in your own test values; never commit .env
+docker compose up -d      # PostgreSQL, Kafka (+ topics), OpenTelemetry collector, Jaeger
+docker compose ps         # postgres and kafka healthy, kafka-init exited 0
 ```
 
-The backend and contracts projects are created in week 3 (Dec 14 to 20); their own README files will say how to build and test them.
+| Local service | Address |
+| --- | --- |
+| PostgreSQL | `localhost:5432` (user and database `payments`) |
+| Kafka | `localhost:9092` |
+| OTLP traces | `localhost:4317` (gRPC), `localhost:4318` (HTTP) |
+| Jaeger UI | http://localhost:16686 |
+
+Each service's README says how to build and test it once its skeleton exists (week 3, Dec 14 to 20).
 
 ## How we work
 
@@ -52,6 +68,8 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before your first pull request. In short
 
 - Money is a whole number in the token's smallest unit (6 decimals). Never floating point.
 - Every ledger entry's debits equal its credits; balances come only from entries.
-- No payout is signed without a risk check and an approval by someone other than the requester.
+- Only the payments service writes money.
+- No payout is signed without a risk check and two approvals, neither from the requester; the signer holds no owner key.
+- Nothing settles until its block is finalized.
 - Test keys only, kept in `.env`. Never a real wallet, never a key in code.
 - No language model ever does ledger math.

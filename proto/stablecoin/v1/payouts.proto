@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package stablecoin.v1;
+
+import "google/protobuf/timestamp.proto";
+import "stablecoin/v1/money.proto";
+
+// Interface 5. Kafka topic `payouts.submitted`, owned by Track C (signer),
+// read by Track A. The signer holds no Safe owner key: it executes a Safe
+// transaction only once two approver signatures exist, and refuses
+// everything while the kill switch is on.
+message PayoutSubmitted {
+  string event_id = 1;
+  string payment_id = 2;
+  Chain chain = 3;
+  string safe_address = 4;
+  string safe_tx_hash = 5;
+  string tx_hash = 6;
+  repeated string approvers = 7; // the two owner addresses that signed
+  Amount amount = 8;
+  google.protobuf.Timestamp submitted_at = 9;
+}
