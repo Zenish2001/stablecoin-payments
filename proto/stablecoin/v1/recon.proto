@@ -1,0 +1,35 @@
+syntax = "proto3";
+
+package stablecoin.v1;
+
+import "google/protobuf/timestamp.proto";
+import "stablecoin/v1/money.proto";
+
+// Interface 6. Kafka topic `recon.results`, owned by Track B (reconciler),
+// read by Track A and the dashboard. One message per chain per run.
+message ReconResult {
+  string run_id = 1;
+  Chain chain = 2;
+  uint64 from_block = 3;
+  uint64 to_block = 4;
+  uint32 matched = 5;
+  repeated Mismatch mismatches = 6;
+  Amount ledger_wallet_balance = 7; // platform wallet per the ledger
+  Amount onchain_wallet_balance = 8; // platform wallet per the chain
+  google.protobuf.Timestamp finished_at = 9;
+}
+
+message Mismatch {
+  MismatchKind kind = 1;
+  string tx_hash = 2;
+  uint32 log_index = 3;
+  string payment_id = 4;
+  string detail = 5;
+}
+
+enum MismatchKind {
+  MISMATCH_KIND_UNSPECIFIED = 0;
+  MISMATCH_KIND_MISSING_IN_LEDGER = 1;
+  MISMATCH_KIND_MISSING_ON_CHAIN = 2;
+  MISMATCH_KIND_AMOUNT_DIFFERS = 3;
+}

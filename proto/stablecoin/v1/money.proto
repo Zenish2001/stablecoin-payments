@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+package stablecoin.v1;
+
+// An amount of the test stablecoin in its smallest unit (6 decimals).
+// 1.00 is "1000000". Sent as a string of decimal digits so it maps
+// exactly to BigInteger (Java), *big.Int (Go), int (Python) and uint256
+// (Solidity). Never a float.
+message Amount {
+  string units = 1;
+}
+
+// A chain we settle on.
+enum Chain {
+  CHAIN_UNSPECIFIED = 0;
+  CHAIN_SEPOLIA = 1; // chain id 11155111
+  CHAIN_BASE_SEPOLIA = 2; // chain id 84532
+  CHAIN_ANVIL = 3; // local tests, chain id 31337
+}
