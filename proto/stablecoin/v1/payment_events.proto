@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package stablecoin.v1;
+
+import "google/protobuf/timestamp.proto";
+import "stablecoin/v1/money.proto";
+
+// Interface 3. Kafka topic `payments.events`, owned by Track A, written
+// only through the outbox. One event per state change. Consumers keep an
+// inbox of event_id and skip repeats (effectively-once).
+message PaymentEvent {
+  string event_id = 1; // UUID, unique per event
+  string payment_id = 2;
+  PaymentState state = 3;
+  PaymentKind kind = 4;
+  string customer_id = 5;
+  Amount amount = 6;
+  Amount fee = 7;
+  Chain chain = 8;
+  string destination_address = 9;
+  google.protobuf.Timestamp occurred_at = 10;
+  string trace_id = 11; // W3C trace id, so one trace spans every service
+  string reason = 12; // set on REJECTED, EXPIRED and FAILED
+  string tx_hash = 13; // set from SUBMITTED on
+}
+
+enum PaymentKind {
+  PAYMENT_KIND_UNSPECIFIED = 0;
+  PAYMENT_KIND_DEPOSIT = 1;
+  PAYMENT_KIND_PAYOUT = 2;
+}
+
+// A payment only moves forward. Every move is one database transaction
+// with its ledger entry and its outbox row.
+enum PaymentState {
+  PAYMENT_STATE_UNSPECIFIED = 0;
+  PAYMENT_STATE_RECEIVED = 1;
+  PAYMENT_STATE_IN_REVIEW = 2; // balance held, waiting for manual review
+  PAYMENT_STATE_AWAITING_APPROVAL = 3; // balance held, waiting for 2 of 3
+  PAYMENT_STATE_APPROVED = 4;
+  PAYMENT_STATE_SUBMITTED = 5;
+  PAYMENT_STATE_SETTLED = 6;
+  PAYMENT_STATE_REJECTED = 7; // risk deny, review reject or approver reject
+  PAYMENT_STATE_EXPIRED = 8; // approvals not collected in time
+  PAYMENT_STATE_FAILED = 9; // failed on chain
+}

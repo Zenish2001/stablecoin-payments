@@ -1,20 +1,26 @@
 # How we work
 
-`main` always works. Every task gets its own short branch (1 to 3 days), a pull request, one review from another track, and passing CI before it merges.
+`main` always works. Every task gets an issue, its own short branch (1 to 3 days), a pull request, one review from another track, and passing CI before it merges. The full process with every command is in the team process document.
 
 ## Review rotation
 
 | Author | Reviewer |
 | --- | --- |
-| Zenish | Palak |
-| Palak | Krishna |
-| Krishna | Zenish |
+| Zenish (Track A) | Palak |
+| Palak (Track B) | Krishna |
+| Krishna (Track C) | Zenish |
 
-Review within 24 hours. Never merge your own pull request without an approval.
+Review within 24 hours; after 48 hours anyone can review. Never merge your own pull request without an approval.
 
 ## For every task
 
-1. Start from a fresh `main`:
+1. Create the issue and put it on the board:
+
+   ```
+   gh issue create --title "Ledger posting with zero-sum check" --assignee @me
+   ```
+
+2. Start from a fresh `main`:
 
    ```
    git switch main
@@ -24,18 +30,18 @@ Review within 24 hours. Never merge your own pull request without an approval.
 
    Branch names: `feat/<issue number>-<short-name>`, or `fix/...`, `docs/...`, `test/...`.
 
-2. Commit in small steps with clear messages, for example `Add ledger posting with zero-sum check`.
+3. Commit in small steps with clear messages, for example `Add ledger posting with zero-sum check`. Run the tests before every push.
 
-3. Push and open the pull request:
+4. Push and open the pull request:
 
    ```
    git push -u origin feat/12-ledger-posting
    gh pr create --fill
    ```
 
-   Write `Closes #12` in the description so the task closes on the board when it merges.
+   Fill in the template and write `Closes #12` so the task closes on the board when it merges.
 
-4. After approval and green CI:
+5. After approval and green CI:
 
    ```
    gh pr merge --squash --delete-branch
@@ -51,13 +57,22 @@ git rebase origin/main
 git push --force-with-lease
 ```
 
-## Avoiding conflicts
+## Who works where
 
-- Each track works in its own folders: Track B in `contracts/` and the `chain` module, Track C in the `risk` module, Track A in the `ledger` and `payments` modules.
-- Shared files need a heads-up in the group chat before you change them: the backend build file, `docker-compose.yml`, the OpenAPI spec in `docs/`.
-- Name database migrations by timestamp, for example `V20261221_1030__create_ledger.sql`, so two people never pick the same version number.
+| Track | Folders |
+| --- | --- |
+| A, Zenish | `services/payments/`, `deploy/`, `docker-compose.yml`, `.github/` |
+| B, Palak | `contracts/`, `services/chain/`, `web/` (shell, chain, reconciliation and reserves pages) |
+| C, Krishna | `services/risk/`, `services/signer/`, `services/assistant/`, `web/` (approval and risk pages) |
+
+Each owner also writes their own service's Dockerfile, Helm chart and Grafana panel.
+
+Shared files need a heads-up in the group chat before you change them: `proto/`, `docs/openapi.yaml`, `docker-compose.yml`, `.github/workflows/ci.yml`.
+
+## Rules
+
+- Name database migrations by timestamp, for example `V20261221_1030__create_ledger.sql`.
 - Keep pull requests small: a few hundred changed lines at most.
-
-## Decisions
-
-Anything that changes an interface between tracks gets a short file in `docs/decisions/` (copy `0000-template.md`) and a mention in the weekly sync.
+- Every Kafka consumer keeps an inbox table and skips event ids it has handled.
+- Anything that changes an interface between tracks gets a file in `docs/decisions/` (copy `0000-template.md`) and a mention in the Sunday sync.
+- Feature freeze on Jan 28, 2027: after that, only fixes, tests, docs and the demo.

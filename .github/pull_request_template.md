@@ -4,9 +4,9 @@ Closes #
 
 ## Track
 
-- [ ] A. Ledger and payments API
+- [ ] A. Payments core and platform
 - [ ] B. Chain and settlement
-- [ ] C. Risk and compliance
+- [ ] C. Risk, approvals and AI
 
 ## How I tested it
 
@@ -15,5 +15,7 @@ Closes #
 - [ ] Tests added or updated, and CI passes
 - [ ] No keys, `.env` files or secrets
 - [ ] Money amounts are whole numbers in the token's smallest unit
-- [ ] If I changed a shared file (build file, `docker-compose.yml`, OpenAPI spec), I posted in the group chat
+- [ ] Kafka consumers skip event ids they have already handled
+- [ ] New spans or metrics so this shows up in Jaeger or Grafana
+- [ ] If I changed a shared file (`proto/`, `docs/openapi.yaml`, `docker-compose.yml`, CI), I posted in the group chat
 - [ ] If I changed an interface between tracks, I added a decision record in `docs/decisions/`
