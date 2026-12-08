@@ -2,10 +2,11 @@ syntax = "proto3";
 
 package stablecoin.v1;
 
+import "google/protobuf/timestamp.proto";
 import "stablecoin/v1/money.proto";
 
 // Interface 7. Owned by Track A (payments), read by Track B to build the
-// proof-of-reserves Merkle sum tree.
+// proof-of-reserves Merkle sum tree and to compare reserves with what we owe.
 service LedgerService {
   rpc GetBalanceSnapshot(GetBalanceSnapshotRequest) returns (GetBalanceSnapshotResponse);
 }
@@ -17,13 +18,26 @@ message GetBalanceSnapshotRequest {
 
 message GetBalanceSnapshotResponse {
   uint64 at_entry_id = 1;
-  // SHA-256 of the ledger head at that position (hash-chained ledger).
+  // SHA-256 of the ledger head at that position (hash-chained ledger), as
+  // 64 lowercase hex characters. The same value Track A anchors on-chain.
   string head_hash = 2;
+  // Every customer with a non-zero balance (available plus held).
   repeated CustomerBalance balances = 3;
+  // Sum of all customer balances, plus Payouts held, plus Suspense: what
+  // the platform owes. Proof of reserves checks on-chain reserves >= this.
   Amount total_liabilities = 4;
+  // Platform wallet account per chain, so reserves are checked per chain.
+  repeated ChainBalance platform_wallets = 5;
+  google.protobuf.Timestamp taken_at = 6;
 }
 
 message CustomerBalance {
   string customer_id = 1;
-  Amount balance = 2;
+  Amount available = 2; // Customer balance account
+  Amount held = 3; // this customer's share of Payouts held
+}
+
+message ChainBalance {
+  Chain chain = 1;
+  Amount balance = 2; // the ledger's Platform wallet account for that chain
 }
