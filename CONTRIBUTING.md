@@ -61,11 +61,11 @@ git push --force-with-lease
 
 | Track | Folders |
 | --- | --- |
-| A, Zenish | `services/payments/`, `deploy/`, `docker-compose.yml`, `.github/` |
-| B, Palak | `contracts/`, `services/chain/`, `web/` (shell, chain, reconciliation and reserves pages) |
-| C, Krishna | `services/risk/`, `services/signer/`, `services/assistant/`, `web/` (approval and risk pages) |
+| A, Zenish | `services/payments/`, `services/assistant/`, `deploy/`, `docker-compose.yml`, `.github/`, `web/` (payments pages) |
+| B, Palak | `contracts/`, `services/chain/`, `web/` (shell, chain, reconciliation, reserves and approval pages), red-team tests |
+| C, Krishna | `services/risk/`, `services/signer/` |
 
-Each owner also writes their own service's Dockerfile, Helm chart and Grafana panel.
+Palak writes the Dockerfiles, Helm charts and Grafana panels for the chain services; Zenish writes them for every other service, including risk and signer, so Krishna's lighter track stays on risk and signing.
 
 Shared files need a heads-up in the group chat before you change them: `proto/`, `docs/openapi.yaml`, `docker-compose.yml`, `.github/workflows/ci.yml`.
 

@@ -22,22 +22,22 @@ The project name is a placeholder; the team picks the final name at kickoff.
 | `services/payments/` | Payments API, state machine, double-entry ledger, outbox (Java 25, Spring Boot 4) | A |
 | `services/chain/` | Chain indexer, reconciler, proof of reserves (Go, go-ethereum) | B |
 | `contracts/` | Test stablecoin, deposit forwarders, reserve root (Solidity, Foundry) | B |
-| `web/` | Dashboard (Next.js, viem); pages owned per track | B shell, all |
+| `web/` | Dashboard (Next.js, viem): shell, chain, reserves and approval pages; payments pages | B, A |
 | `services/risk/` | Risk check: rules, sanctions, ML score (Python, gRPC) | C |
 | `services/signer/` | Safe 2-of-3 execution and Approvals API (Python) | C |
-| `services/assistant/` | Read-only MCP server and LLM agent (Python) | C |
+| `services/assistant/` | Read-only MCP server and LLM agent (Python) | A |
 | `proto/` | Protobuf for every interface, checked by Buf | Shared |
 | `docs/` | Design doc, `openapi.yaml`, decision records | Shared |
-| `deploy/` | OpenTelemetry config, Helm umbrella chart, Terraform | A |
+| `deploy/` | OpenTelemetry config, Helm charts, Terraform | A |
 | `docker-compose.yml` | Local stack: PostgreSQL 18, Kafka, OpenTelemetry collector, Jaeger | A |
 
 ## Tracks and owners (confirm at kickoff)
 
 | Track | Owner | Hard problem |
 | --- | --- | --- |
-| A. Payments core and platform | Zenish | Every payment is processed effectively once and the ledger is provably untampered, even when a service crashes |
-| B. Chain and settlement | Palak | Two chains, the ledger and the published reserves always agree, even through reorganizations |
-| C. Risk, approvals and AI | Krishna | No payout leaves without a risk score and two human signatures, and a hacked service cannot change that |
+| A. Payments core, platform and AI assistant (heavy) | Zenish | Every payment is processed effectively once and the ledger is provably untampered, even when a service crashes |
+| B. Chain, settlement and security (heavy) | Palak | Two chains, the ledger and the published reserves always agree, even through reorganizations; red-team tests prove the safeguards hold |
+| C. Risk and approvals (light, to fit availability) | Krishna | No payout leaves without a risk score and two human signatures, and a hacked service cannot change that |
 
 ## Getting started
 

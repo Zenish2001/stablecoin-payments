@@ -1,4 +1,4 @@
-# AI assistant (Track C, Krishna), January
+# AI assistant (Track A, Zenish), January
 
 An MCP server with read-only tools over payments, the ledger and reconciliation results, plus an LLM agent that explains any payment in plain words.
 
