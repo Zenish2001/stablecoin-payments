@@ -1,16 +1,17 @@
 openapi: 3.1.0
 info:
   title: Stablecoin Payments API (draft for the Dec 13 design review)
-  version: 0.1.0
+  version: 0.2.0
   description: |
     Interface 1 (Payments API, Track A) and interface 8 (Approvals API, Track C).
     Every amount is a string of decimal digits in the token's smallest unit
     (6 decimals): "1000000" is 1.00. Never a number with a fraction.
+    Every id is a UUIDv7 (time-ordered). Errors use RFC 9457 problem details.
   license:
     name: MIT
     identifier: MIT
 servers:
-  - url: http://localhost:8080
+  - url: http://localhost:8080/v1
 security:
   - apiKey: []
 tags:
@@ -20,8 +21,64 @@ tags:
     description: Track A, services/payments
   - name: approvals
     description: Track C, services/signer
+  - name: ledger
+    description: Track A, services/payments
+  - name: agent-payments
+    description: Track A, services/payments; x402 paid endpoints (decision 0011)
 paths:
   /payments:
+    get:
+      tags: [payments]
+      operationId: listPayments
+      summary: List payments, newest first (dashboard)
+      parameters:
+        - name: customerId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: state
+          in: query
+          schema:
+            $ref: '#/components/schemas/PaymentState'
+        - name: kind
+          in: query
+          schema:
+            $ref: '#/components/schemas/PaymentKind'
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: cursor
+          in: query
+          description: The nextCursor of the previous page
+          schema:
+            type: string
+      responses:
+        '200':
+          description: One page of payments
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Payment'
+                  nextCursor:
+                    type: [string, 'null']
+                    description: Absent or null on the last page
+        '400':
+          description: Unknown filter value or invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     post:
       tags: [payments]
       operationId: createPayout
@@ -50,8 +107,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Payment'
+        '409':
+          description: A request with the same Idempotency-Key is still being processed; retry later
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '422':
-          description: Idempotency-Key reused with a different body, or invalid amount
+          description: |
+            Idempotency-Key reused with a different body, invalid amount,
+            or balance too low for amount plus fee
           content:
             application/problem+json:
               schema:
@@ -126,6 +191,101 @@ paths:
                     $ref: '#/components/schemas/Amount'
                   held:
                     $ref: '#/components/schemas/Amount'
+  /ledger/verify:
+    get:
+      tags: [ledger]
+      operationId: verifyLedger
+      summary: Recompute the hash chain over every ledger entry (January)
+      description: |
+        Each entry stores the SHA-256 of the previous entry. Any row edited
+        in the database breaks the chain from that entry on.
+      responses:
+        '200':
+          description: Result of the check
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [valid, entriesChecked, headHash]
+                properties:
+                  valid:
+                    type: boolean
+                  entriesChecked:
+                    type: integer
+                    minimum: 0
+                  headHash:
+                    type: string
+                    pattern: '^[0-9a-f]{64}$'
+                  firstBrokenEntryId:
+                    type: [integer, 'null']
+                    description: Set only when valid is false
+        '401':
+          description: Missing or wrong API key
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /reports/settlement:
+    get:
+      tags: [agent-payments]
+      operationId: getSettlementReport
+      summary: A paid endpoint an AI agent pays for per call over x402 (January)
+      description: |
+        Without a valid payment the server answers 402 with a base64 JSON
+        PAYMENT-REQUIRED header (amount, token, chain, payTo). The agent
+        retries with a PAYMENT-SIGNATURE header holding an EIP-3009
+        transferWithAuthorization. The server verifies it, runs the risk
+        mandate check, settles it on-chain and books it in the ledger as an
+        agent_charge payment, then returns the data with a PAYMENT-RESPONSE
+        header holding the transaction hash. See the x402 spec.
+      security: []
+      parameters:
+        - name: PAYMENT-SIGNATURE
+          in: header
+          required: false
+          description: Base64 x402 payment payload (scheme exact, EIP-3009)
+          schema:
+            type: string
+        - name: date
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Paid; the report
+          headers:
+            PAYMENT-RESPONSE:
+              description: Base64 x402 settlement response with the tx hash
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [date, payments, settled]
+                properties:
+                  date:
+                    type: string
+                    format: date
+                  payments:
+                    type: integer
+                    minimum: 0
+                  settled:
+                    $ref: '#/components/schemas/Amount'
+        '402':
+          description: Payment required, or the payment failed verification or the mandate check
+          headers:
+            PAYMENT-REQUIRED:
+              description: Base64 x402 payment requirements
+              required: true
+              schema:
+                type: string
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /approvals:
     get:
       tags: [approvals]
@@ -201,6 +361,20 @@ components:
     PaymentState:
       type: string
       enum: [received, in_review, awaiting_approval, approved, submitted, settled, rejected, expired, failed]
+    PaymentKind:
+      type: string
+      enum: [deposit, payout, agent_charge]
+    StateChange:
+      type: object
+      required: [state, at]
+      properties:
+        state:
+          $ref: '#/components/schemas/PaymentState'
+        at:
+          type: string
+          format: date-time
+        reason:
+          type: string
     PayoutRequest:
       type: object
       required: [customerId, amount, chain, destination]
@@ -232,8 +406,7 @@ components:
           type: string
           format: uuid
         kind:
-          type: string
-          enum: [deposit, payout]
+          $ref: '#/components/schemas/PaymentKind'
         state:
           $ref: '#/components/schemas/PaymentState'
         customerId:
@@ -263,7 +436,15 @@ components:
               type: array
               items:
                 type: string
+        history:
+          type: array
+          description: Every state change, oldest first
+          items:
+            $ref: '#/components/schemas/StateChange'
         createdAt:
+          type: string
+          format: date-time
+        updatedAt:
           type: string
           format: date-time
     Approval:
@@ -285,10 +466,16 @@ components:
     Problem:
       type: object
       description: RFC 9457 problem details
+      required: [title, status]
       properties:
         type:
           type: string
+          format: uri-reference
         title:
           type: string
+        status:
+          type: integer
         detail:
+          type: string
+        instance:
           type: string
