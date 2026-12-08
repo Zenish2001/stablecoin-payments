@@ -25,7 +25,7 @@ The project name is a placeholder; the team picks the final name at kickoff.
 | `web/` | Dashboard (Next.js, viem): shell, chain, reserves and approval pages; payments pages | B, A |
 | `services/risk/` | Risk check: rules, sanctions, ML score (Python, gRPC) | C |
 | `services/signer/` | Safe 2-of-3 execution and Approvals API (Python) | C |
-| `services/assistant/` | Read-only MCP server and LLM agent (Python) | A |
+| `services/assistant/` | Pointer only: the assistant lives in `services/payments` (Spring AI 2.0, decision 0011) | A |
 | `proto/` | Protobuf for every interface, checked by Buf | Shared |
 | `docs/` | Design doc, `openapi.yaml`, decision records | Shared |
 | `deploy/` | OpenTelemetry config, Helm charts, Terraform | A |

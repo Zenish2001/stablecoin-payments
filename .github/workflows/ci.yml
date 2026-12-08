@@ -106,7 +106,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [risk, signer, assistant]
+        service: [risk, signer]
     steps:
       - uses: actions/checkout@v4
       - name: Check for a Python project
