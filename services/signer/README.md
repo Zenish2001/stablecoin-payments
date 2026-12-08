@@ -7,4 +7,4 @@ Python. Executes approved payouts through a Safe 2-of-3 wallet and serves the Ap
 - While the kill switch is on it refuses everything.
 - It publishes `payouts.submitted` (interface 5) with the transaction hash.
 
-The red-team tests in January prove that this service alone, or with one approver, cannot move money.
+The red-team tests Palak writes in January prove that this service alone, or with one approver, cannot move money.

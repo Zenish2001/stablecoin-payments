@@ -4,9 +4,9 @@ Closes #
 
 ## Track
 
-- [ ] A. Payments core and platform
-- [ ] B. Chain and settlement
-- [ ] C. Risk, approvals and AI
+- [ ] A. Payments core, platform and AI assistant
+- [ ] B. Chain, settlement and security
+- [ ] C. Risk and approvals
 
 ## How I tested it
 
