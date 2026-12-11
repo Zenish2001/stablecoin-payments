@@ -4,7 +4,75 @@ Due for review with Paritosh Uncle on Dec 13, 2026. About 5 pages in total; each
 
 ## 1. Overview and architecture (all)
 
-One diagram of the six services, Kafka, PostgreSQL and the two chains, and what calls what. Three rules: only the payments service writes money; no payout leaves without a risk score and two human signatures; nothing settles until its block is finalized.
+Six services in three tracks, connected by Kafka topics (events) and gRPC (direct calls). Three rules hold everywhere: **only the payments service writes money; no payout leaves without a risk score and two human signatures; nothing settles until its block is finalized.**
+
+```mermaid
+flowchart TB
+    customer(["Customer"])
+    agent(["AI agent"])
+    approver(["Approvers 1, 2, 3"])
+
+    subgraph B1["Track B: Palak"]
+        web["Web (Next.js)<br/>dashboard, approval page"]
+    end
+
+    subgraph A["Track A: Zenish"]
+        payments["Payments service (Java)<br/>the only writer of money:<br/>API, ledger, states, outbox,<br/>x402, MCP assistant"]
+    end
+
+    subgraph C["Track C: Krishna"]
+        risk["Risk service (Python)<br/>rules, review queue,<br/>fraud score, mandates"]
+        signer["Signer service (Python)<br/>Approvals API,<br/>gas key only"]
+    end
+
+    kafka[["Kafka topics<br/>payments.events (3)<br/>chain.transfers (4)<br/>payouts.submitted (5)<br/>recon.results (6)"]]
+
+    subgraph B2["Track B: Palak"]
+        chainsvc["Chain service (Go)<br/>indexer, reconciler,<br/>proof of reserves"]
+    end
+
+    subgraph Chains["Sepolia and Base Sepolia"]
+        safe["Safe 2-of-3 treasury"]
+        token["Test stablecoin<br/>EIP-3009, freeze, seize"]
+        reserve["Reserve-root contract"]
+    end
+
+    claude["Claude API"]
+
+    customer -->|"Payments API (1)"| payments
+    customer --> web
+    agent -->|"HTTP 402, paid retry"| payments
+    approver -->|"EIP-712 signatures"| web
+    web -->|"Approvals API (8)"| signer
+    web -->|"REST"| payments
+
+    payments -->|"risk check, gRPC (2)"| risk
+    payments <-->|"publishes 3, reads 4 5 6"| kafka
+    signer <-->|"reads 3, publishes 5"| kafka
+    chainsvc <-->|"reads 3, publishes 4 6"| kafka
+    chainsvc -->|"balance snapshot, gRPC (7)"| payments
+
+    signer -->|"executes with 2 signatures"| safe
+    safe --> token
+    chainsvc -->|"watches blocks"| token
+    chainsvc -->|"publishes root"| reserve
+    payments -.->|"x402 settle"| token
+    payments -.->|"read-only tools"| claude
+```
+
+Numbers in brackets are the eight interfaces in section 2. Dashed lines are January work: x402 settlement and the AI assistant (decision 0011). Not drawn, to keep the picture readable: each service has its own database in one PostgreSQL 18 instance, and every service sends traces to the OpenTelemetry collector, so one payout shows up as one trace in Jaeger across all services. A PNG copy for slides is in `docs/img/architecture.png`.
+
+**What each part does**
+
+| Part | Owner | Job |
+|---|---|---|
+| Payments | Zenish | The only writer of money: Payments API, double-entry ledger, payment states, outbox, x402 paid endpoint, read-only MCP assistant |
+| Risk | Krishna | Allow, deny or review for every payout and agent charge: sanctions, limits, self-approval block, kill switch, fraud score, mandate check |
+| Signer | Krishna | Approvals API; collects two EIP-712 approver signatures and executes the Safe transaction with a gas-only key |
+| Chain service | Palak | Indexer (seen, finalized, withdrawn, reorg detection), nightly reconciliation, proof of reserves |
+| Web | Palak | Dashboard, approval page with browser-wallet signing, reserves page |
+| Contracts | Palak | Test stablecoin (6 decimals, EIP-2612, EIP-3009, freeze and seize), reserve-root contract |
+| Kafka, PostgreSQL, OpenTelemetry, Jaeger | Zenish (platform) | Started together by `docker compose up` |
 
 ## 2. Interfaces between tracks (all)
 
