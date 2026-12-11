@@ -52,26 +52,23 @@ jobs:
         working-directory: services/payments
     steps:
       - uses: actions/checkout@v4
-      - name: Find the build tool
+      - name: Find the Gradle build
         id: check
         working-directory: .
         run: |
           if [ -f services/payments/gradlew ]; then echo "tool=gradle" >> "$GITHUB_OUTPUT"
-          elif [ -f services/payments/mvnw ]; then echo "tool=maven" >> "$GITHUB_OUTPUT"
           else echo "tool=none" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/setup-java@v4
-        if: steps.check.outputs.tool != 'none'
+        if: steps.check.outputs.tool == 'gradle'
         with:
           distribution: temurin
           java-version: '25'
-          cache: ${{ steps.check.outputs.tool }}
+          cache: gradle
       # Testcontainers uses the runner's Docker for real PostgreSQL and Kafka.
+      # Gradle with the Kotlin DSL, decision 0012.
       - name: Test with Gradle
         if: steps.check.outputs.tool == 'gradle'
         run: chmod +x gradlew && ./gradlew test --no-daemon
-      - name: Test with Maven
-        if: steps.check.outputs.tool == 'maven'
-        run: chmod +x mvnw && ./mvnw -B verify
       - name: Nothing to test yet
         if: steps.check.outputs.tool == 'none'
         working-directory: .

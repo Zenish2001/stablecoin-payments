@@ -138,7 +138,7 @@ Each ledger entry stores `prev_hash` and `hash = SHA-256(prev_hash || canonical 
 
 - **Payout fee:** 0.50 flat (`500000` in the smallest unit), so the fee and revenue entries are exercised.
 - **Approval expiry:** 24 hours from entering `awaiting_approval`; a scheduled job moves expired payouts and reverses their holds.
-- **Build tool:** decided in #11.
+- **Build tool:** Gradle with the Kotlin DSL (decision 0012).
 
 ## 4. Track B: chain, settlement and security (Palak)
 
@@ -158,7 +158,7 @@ Each ledger entry stores `prev_hash` and `hash = SHA-256(prev_hash || canonical 
 
 ## 6. Open questions
 
-- Gradle or Maven for the payments service?
+- ~~Gradle or Maven for the payments service?~~ Gradle with the Kotlin DSL (decision 0012).
 - Payout fee: 0.50 flat, or none? (Track A proposes 0.50, section 3.9)
 - How long a payout may wait for approvals before it expires? (Track A proposes 24 hours, section 3.9)
 - Project name?

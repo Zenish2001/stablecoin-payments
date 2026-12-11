@@ -1,6 +1,6 @@
 # 0008: Effectively-once processing with outbox and inbox
 
-- Status: Proposed (confirm at kickoff)
+- Status: Accepted (Dec 11, 2026)
 - Date: Dec 4, 2026
 - Owner: Zenish
 

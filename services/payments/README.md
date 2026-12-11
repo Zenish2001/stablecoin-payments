@@ -9,7 +9,7 @@ Java 25, Spring Boot 4, PostgreSQL 18 (Flyway), Kafka. The only service that wri
 | Balance snapshots for proof of reserves | 7, `LedgerService` |
 | Reads `chain.transfers`, `payouts.submitted`, `recon.results` through an inbox table | 4, 5, 6 |
 
-Created in week 3 (Dec 14 to 20) from start.spring.io: Java 25, Spring Boot 4, Spring Web, Spring Data JDBC or JPA, PostgreSQL Driver, Flyway, Testcontainers, Spring for Apache Kafka, gRPC client. Pick Gradle or Maven at kickoff; CI works with either.
+Created in week 3 (Dec 14 to 20) from start.spring.io: Java 25, Spring Boot 4, Spring Web, Spring Data JDBC or JPA, PostgreSQL Driver, Flyway, Testcontainers, Spring for Apache Kafka, gRPC client. Build: Gradle with the Kotlin DSL and a committed wrapper (decision 0012).
 
 Rules for this folder:
 
