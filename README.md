@@ -1,6 +1,6 @@
 # Stablecoin Payments Platform
 
-A production-style stablecoin payments platform: six services in five languages (Java, Go, Python, TypeScript, Solidity), joined by Kafka and gRPC and deployed on Kubernetes. An API takes payment requests, checks risk, collects two on-chain approvals, settles a test stablecoin on Sepolia and Base Sepolia, records every step in a hash-chained double-entry ledger, reconciles the ledger with both chains, and publishes a proof of reserves.
+A production-style stablecoin payments platform: five services and the smart contracts, in five languages (Java, Go, Python, TypeScript, Solidity), joined by Kafka and gRPC and deployed on Kubernetes. An API takes payment requests, checks risk, collects two on-chain approvals, settles a test stablecoin on Sepolia and Base Sepolia, records every step in a hash-chained double-entry ledger, reconciles the ledger with both chains, and publishes a proof of reserves.
 
 The project name is a placeholder; the team picks the final name at kickoff.
 

@@ -79,6 +79,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
     post:
       tags: [payments]
       operationId: createPayout
@@ -107,6 +109,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Payment'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '409':
           description: A request with the same Idempotency-Key is still being processed; retry later
           content:
@@ -135,17 +139,19 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Payment'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
-          description: No such payment
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-  /customers/{id}/wallets:
+          $ref: '#/components/responses/NotFound'
+  /customers/{id}/wallet-challenges:
     post:
       tags: [customers]
-      operationId: registerWallet
-      summary: Register a wallet the customer sends deposits from (version 1 attribution)
+      operationId: createWalletChallenge
+      summary: Get a one-time message the customer signs to prove they own a wallet
+      description: |
+        Returns a message containing a fresh nonce, valid for 10 minutes and
+        usable once. The customer signs it with the wallet (EIP-191
+        personal_sign) and sends the signature to registerWallet.
       parameters:
         - $ref: '#/components/parameters/Id'
       requestBody:
@@ -162,7 +168,67 @@ paths:
                   $ref: '#/components/schemas/Address'
       responses:
         '201':
+          description: The message to sign
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [nonce, message, expiresAt]
+                properties:
+                  nonce:
+                    type: string
+                  message:
+                    type: string
+                    description: For example "Register 0xabc… as a deposit wallet for customer <id> on sepolia. Nonce <nonce>"
+                  expiresAt:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /customers/{id}/wallets:
+    post:
+      tags: [customers]
+      operationId: registerWallet
+      summary: Register a wallet the customer sends deposits from (version 1 attribution)
+      description: |
+        The customer must prove they control the address, or anyone could
+        register someone else's wallet and be credited with its deposits.
+        The signature must recover to `address` over the message from
+        createWalletChallenge, and the nonce must be unused and unexpired.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [chain, address, nonce, signature]
+              properties:
+                chain:
+                  $ref: '#/components/schemas/Chain'
+                address:
+                  $ref: '#/components/schemas/Address'
+                nonce:
+                  type: string
+                  description: From createWalletChallenge
+                signature:
+                  $ref: '#/components/schemas/Signature'
+      responses:
+        '201':
           description: Registered
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          description: Signature does not match the address, or the nonce is unknown, used or expired
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
           description: The address already belongs to another customer
           content:
@@ -191,14 +257,18 @@ paths:
                     $ref: '#/components/schemas/Amount'
                   held:
                     $ref: '#/components/schemas/Amount'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /ledger/verify:
     get:
       tags: [ledger]
       operationId: verifyLedger
       summary: Recompute the hash chain over every ledger entry (January)
       description: |
-        Each entry stores the SHA-256 of the previous entry. Any row edited
-        in the database breaks the chain from that entry on.
+        Each entry stores the SHA-256 of the previous entry, in seq order.
+        Any row edited in the database breaks the chain from that entry on.
       responses:
         '200':
           description: Result of the check
@@ -206,25 +276,25 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [valid, entriesChecked, headHash]
+                required: [valid, entriesChecked, headSeq, headHash]
                 properties:
                   valid:
                     type: boolean
                   entriesChecked:
                     type: integer
                     minimum: 0
+                  headSeq:
+                    type: integer
+                    minimum: 0
+                    description: Position of the last entry in the hash chain
                   headHash:
                     type: string
                     pattern: '^[0-9a-f]{64}$'
-                  firstBrokenEntryId:
+                  firstBrokenSeq:
                     type: [integer, 'null']
-                    description: Set only when valid is false
+                    description: Position of the first entry that fails; set only when valid is false
         '401':
-          description: Missing or wrong API key
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
+          $ref: '#/components/responses/Unauthorized'
   /reports/settlement:
     get:
       tags: [agent-payments]
@@ -235,9 +305,12 @@ paths:
         PAYMENT-REQUIRED header (amount, token, chain, payTo). The agent
         retries with a PAYMENT-SIGNATURE header holding an EIP-3009
         transferWithAuthorization. The server verifies it, runs the risk
-        mandate check, settles it on-chain and books it in the ledger as an
-        agent_charge payment, then returns the data with a PAYMENT-RESPONSE
-        header holding the transaction hash. See the x402 spec.
+        mandate check and submits the transfer, then returns the data with a
+        PAYMENT-RESPONSE header holding the transaction hash. The reply comes
+        once the transfer is submitted, not finalized: the agent_charge
+        payment is booked in the ledger only when its block is finalized
+        (decision 0003), and moves to failed, with nothing booked, if the
+        transfer fails. See the x402 spec.
       security: []
       parameters:
         - name: PAYMENT-SIGNATURE
@@ -300,6 +373,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Approval'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /approvals/{id}/signatures:
     post:
       tags: [approvals]
@@ -321,13 +396,22 @@ paths:
                 signer:
                   $ref: '#/components/schemas/Address'
                 signature:
-                  type: string
-                  pattern: '^0x[0-9a-fA-F]{130}$'
+                  $ref: '#/components/schemas/Signature'
       responses:
         '201':
           description: Signature stored
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           description: Not allowed to sign this payout
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The payout is not awaiting approval
           content:
             application/problem+json:
               schema:
@@ -338,6 +422,19 @@ components:
       type: apiKey
       in: header
       name: X-Api-Key
+  responses:
+    Unauthorized:
+      description: Missing or wrong API key
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: No such resource
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
   parameters:
     Id:
       name: id
@@ -355,9 +452,14 @@ components:
     Address:
       type: string
       pattern: '^0x[0-9a-fA-F]{40}$'
+    Signature:
+      type: string
+      description: 65-byte ECDSA signature (r, s, v) as hex
+      pattern: '^0x[0-9a-fA-F]{130}$'
     Chain:
       type: string
-      enum: [sepolia, base-sepolia]
+      description: anvil is the local test chain (chain id 31337), for tests only
+      enum: [sepolia, base-sepolia, anvil]
     PaymentState:
       type: string
       enum: [received, in_review, awaiting_approval, approved, submitted, settled, rejected, expired, failed]
@@ -393,6 +495,8 @@ components:
           description: Required from January for 3,000.00 (3000000000) or more
           properties:
             originatorName:
+              type: string
+            originatorAccount:
               type: string
             beneficiaryName:
               type: string

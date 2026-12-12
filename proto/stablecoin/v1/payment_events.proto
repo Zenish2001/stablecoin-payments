@@ -29,7 +29,7 @@ message PaymentEvent {
   PaymentState previous_state = 14; // UNSPECIFIED on the first event
   uint64 version = 15; // 1 for the first event of a payment, +1 per move
   string mandate_id = 16; // set on AGENT_CHARGE: the mandate risk checked
-  string ledger_entry_id = 17; // the ledger entry booked with this move, if any
+  string ledger_entry_id = 17; // UUIDv7 of the ledger entry booked with this move, if any
 }
 
 enum PaymentKind {
@@ -47,7 +47,8 @@ enum PaymentKind {
 //   payout:       RECEIVED -> IN_REVIEW | AWAITING_APPROVAL | REJECTED
 //                 IN_REVIEW -> AWAITING_APPROVAL | REJECTED
 //                 AWAITING_APPROVAL -> APPROVED | REJECTED | EXPIRED
-//                 APPROVED -> SUBMITTED -> SETTLED | FAILED
+//                 APPROVED -> SUBMITTED | FAILED (not submitted within 24 h)
+//                 SUBMITTED -> SETTLED | FAILED
 //   deposit:      RECEIVED (seen) -> SETTLED (finalized) | FAILED (withdrawn)
 //   agent charge: RECEIVED -> SUBMITTED -> SETTLED | FAILED, or
 //                 RECEIVED -> REJECTED (verify or mandate check failed)
@@ -61,5 +62,7 @@ enum PaymentState {
   PAYMENT_STATE_SETTLED = 6;
   PAYMENT_STATE_REJECTED = 7; // risk deny, review reject or approver reject
   PAYMENT_STATE_EXPIRED = 8; // approvals not collected in time
-  PAYMENT_STATE_FAILED = 9; // failed on chain, or a deposit's block was reorged out
+  // Failed on chain, approved but never submitted within 24 h (kill switch
+  // on, Safe error), or a deposit's block was reorged out.
+  PAYMENT_STATE_FAILED = 9;
 }

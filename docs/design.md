@@ -1,10 +1,10 @@
 # Design doc
 
-Due for review with Paritosh Uncle on Dec 13, 2026. About 5 pages in total; each owner writes their own part during week 2 (Dec 7 to 13). Start from the drafts already in the repo: `proto/`, `docs/openapi.yaml` and decision records 0004 to 0009.
+Due for review with Paritosh Uncle on Dec 13, 2026. About 5 pages in total; each owner writes their own part during week 2 (Dec 7 to 13). Start from the drafts already in the repo: `proto/`, `docs/openapi.yaml` and decision records 0004 to 0012.
 
 ## 1. Overview and architecture (all)
 
-Six services in three tracks, connected by Kafka topics (events) and gRPC (direct calls). Three rules hold everywhere: **only the payments service writes money; no payout leaves without a risk score and two human signatures; nothing settles until its block is finalized.**
+Five services and the contracts, in three tracks, connected by Kafka topics (events) and gRPC (direct calls). Three rules hold everywhere: **only the payments service writes money; no payout leaves without a risk score and two human signatures; nothing settles until its block is finalized.**
 
 ```mermaid
 flowchart TB
@@ -105,6 +105,7 @@ stateDiagram-v2
     awaiting_approval --> rejected: approver rejects
     awaiting_approval --> expired: no 2 signatures in 24 h
     approved --> submitted: signer sends the Safe transaction
+    approved --> failed: not submitted within 24 h
     submitted --> settled: transfer finalized on chain
     submitted --> failed: reverted, or dropped by a reorg
     rejected --> [*]
@@ -124,7 +125,7 @@ Double entry: every ledger entry has two or more lines whose debits equal their 
 | Account | Kind | Meaning |
 |---|---|---|
 | Customer balance (per customer) | Liability | What we owe the customer and they can spend |
-| Payouts held | Liability | Money set aside for payouts not yet settled |
+| Payouts held (per customer) | Liability | Money set aside from that customer's balance for their payouts not yet settled |
 | Platform wallet (per chain) | Asset | Tokens we hold on that chain |
 | Fee revenue | Income | Payout fees and x402 charges |
 | Suspense | Liability | Finalized deposits we cannot attribute yet, and lawful holds |
@@ -141,10 +142,10 @@ Double entry: every ledger entry has two or more lines whose debits equal their 
 | Lawful freeze of a customer balance (v3) | Customer balance | Suspense | frozen amount |
 | Lawful seizure executed on chain (v3) | Suspense | Platform wallet (chain) | seized amount |
 
-- **Balances are never stored.** `available` = sum of the customer's Customer balance lines; `held` = the customer's share of Payouts held. A view computes both; an index on `(account_id, entry_id)` keeps it fast for the demo's scale.
+- **Balances are never stored.** `available` = sum of the customer's Customer balance lines; `held` = the sum of the customer's own Payouts held lines. Because each customer has their own held account, nothing has to be split by share, and total liabilities are simply the sum of every Customer balance and Payouts held account plus Suspense (interface 7). A view computes both; an index on `(account_id, entry_seq)` keeps it fast for the demo's scale.
 - **No double spending:** placing a hold runs `SELECT ... FROM customer WHERE id = :id FOR UPDATE` first, then checks `available >= amount + fee`. Two concurrent payouts for the same customer queue on that row lock, so exactly one hold succeeds. A Testcontainers test fires both at once and asserts one hold (#29).
 - **Gas** is paid in ETH by the signer's gas key and is not a stablecoin movement, so it is not in this ledger; the signer reports gas spent for the cost section of the report.
-- **Ids** are PostgreSQL 18 `uuidv7()` for payments, entries and events (decision 0011): time-ordered, so indexes stay compact.
+- **Ids** are PostgreSQL 18 `uuidv7()` for payments, entries and events (decision 0011): time-ordered, so indexes stay compact. A ledger entry also gets `seq`, a gap-free `bigint` assigned under the append lock (3.5): the id is how other services refer to an entry (`PaymentEvent.ledger_entry_id`), the seq is its position in the hash chain (`ledger.proto`).
 
 ### 3.3 Idempotency
 
@@ -158,8 +159,9 @@ Double entry: every ledger entry has two or more lines whose debits equal their 
 | `response_code`, `response_body`, `payment_id` | the first response, replayed as is |
 
 1. Insert `(customer_id, key, request_hash, in_progress)` in its own short transaction. A unique violation means the key exists: same hash and `done` → return the stored response with the same status code; same hash and `in_progress` → 409, retry later; different hash → 422.
-2. Run the payment transaction; on commit, store the response and set `done`.
-3. If the service crashes between 1 and 2, the row stays `in_progress`; a sweeper releases rows older than 60 seconds that have no payment, so the client's retry can run.
+2. Run the payment transaction. The same transaction stores the response and sets the row to `done`, so a committed payment always has a `done` key and a crash can never leave a payment behind an `in_progress` row.
+3. If the service crashes between 1 and 2, the row stays `in_progress` with no payment; a sweeper deletes `in_progress` rows older than 60 seconds, so the client's retry can run.
+4. The sweeper can never race a live request: the payment transaction has a 30-second timeout, shorter than the sweeper's 60 seconds, and `payment` has a unique constraint on `(customer_id, idempotency_key)`. Even if a slow request and a retry both ran, the second insert would fail and roll back.
 
 Proven by: the same key sent 100 times in parallel gives one payment and 100 identical responses (#28).
 
@@ -167,20 +169,21 @@ Proven by: the same key sent 100 times in parallel gives one payment and 100 ide
 
 - **Outbox:** the same transaction that changes a payment inserts a row into `outbox(id, aggregate_id, type, payload, created_at)`, with `payload` the serialized `PaymentEvent`. Debezium's PostgreSQL connector reads the write-ahead log (`wal_level=logical`, already set in `docker-compose.yml`) and its outbox event router publishes each row to `payments.events`, keyed by `payment_id` so one payment's events stay in order on one partition. Fallback if Debezium costs too much time: a poller that reads unsent rows `FOR UPDATE SKIP LOCKED` every 500 ms.
 - **Inbox:** every consumer, in every service, has `inbox(consumer, event_id)` as a primary key and inserts into it in the same transaction as its own change. A duplicate insert means the event was already handled: skip it and commit.
-- **What payments consumes:** `chain.transfers` (Track B: credit deposits, settle or fail payouts and agent charges) and `payouts.submitted` (Track C: move `approved` to `submitted`, store the tx hash).
-- **Topic settings:** 3 partitions each; replication factor and minimum in-sync replicas 1, because we run one broker. Kafka 4.2 share groups are used only for the webhook worker queue (stretch), where order does not matter.
+- **What payments consumes:** `chain.transfers` (Track B: credit deposits, settle or fail payouts and agent charges), `payouts.submitted` (Track C: move `approved` to `submitted`, store the tx hash) and `recon.results` (Track B: store each run's result, which the assistant's recon tool reads).
+- **Topic settings:** 3 partitions each; replication factor and minimum in-sync replicas 1, because we run one broker. Kafka 4.3 (the version in `docker-compose.yml`) share groups are used only for the webhook worker queue (stretch), where order does not matter.
 
 We say **effectively-once** everywhere: delivery is at least once, the inbox makes repeats harmless.
 
 ### 3.5 Hash-chained ledger (January, #59)
 
-Each ledger entry stores `prev_hash` and `hash = SHA-256(prev_hash || canonical bytes of the entry and its lines)`, with the first entry chained to 32 zero bytes. Entries are appended under an advisory lock so the chain has one order. `GET /v1/ledger/verify` recomputes the chain and returns the first broken entry; a test edits one amount directly in PostgreSQL and expects verification to fail from that entry on. The head hash goes into the balance snapshot (interface 7) for Palak's proof of reserves, and, as a stretch, is anchored daily in Palak's reserve-root contract (#60).
+Each ledger entry stores `prev_hash` and `hash = SHA-256(prev_hash || canonical bytes of the entry and its lines)`, with the first entry chained to 32 zero bytes. Entries are appended under an advisory lock, which also assigns each entry its `seq`, so the chain has one order: by seq. `GET /v1/ledger/verify` recomputes the chain and returns the seq of the first broken entry; a test edits one amount directly in PostgreSQL and expects verification to fail from that entry on. The head hash goes into the balance snapshot (interface 7) for Palak's proof of reserves, and, as a stretch, is anchored daily in Palak's reserve-root contract (#60).
 
 ### 3.6 Crash points and how we prove recovery (January, #50 to #53)
 
 | Crash between | Expected after restart |
 |---|---|
-| Idempotency row inserted and payment committed | Sweeper frees the key; the retry creates the payment once |
+| Idempotency row inserted and payment committed | Nothing committed but the `in_progress` row; the sweeper deletes it and the retry creates the payment once |
+| Payment committed and client got the response | The key is already `done` (same transaction); the retry gets the stored response |
 | Payment committed and outbox published | Debezium resumes from its stored log position and publishes the row |
 | Event consumed and inbox row committed | Kafka redelivers; the inbox skips it if the change committed, or it is applied once if not |
 | Hold placed and risk result stored | Not possible: both are in one transaction |
@@ -192,7 +195,9 @@ Each ledger entry stores `prev_hash` and `hash = SHA-256(prev_hash || canonical 
 
 ### 3.7 Agent payments over x402 (January, #89, decision 0011)
 
-`GET /v1/reports/settlement` is a paid endpoint. Without payment it answers 402 with a base64 `PAYMENT-REQUIRED` header (amount, token, chain, pay-to address). The agent retries with `PAYMENT-SIGNATURE`, an EIP-3009 `transferWithAuthorization` signed for exactly that amount (Track B, #55). Payments verifies it (signature, amount, payee, validity window, unused nonce), asks risk to check the agent's mandate (Track C, #91; a stub until then), submits the transfer with a gas key, books an agent charge (3.2) and returns the report with a `PAYMENT-RESPONSE` header holding the tx hash. The charge goes through the outbox like any payment, so reconciliation and proof of reserves cover it.
+`GET /v1/reports/settlement` is a paid endpoint. Without payment it answers 402 with a base64 `PAYMENT-REQUIRED` header (amount, token, chain, pay-to address). The agent retries with `PAYMENT-SIGNATURE`, an EIP-3009 `transferWithAuthorization` signed for exactly that amount (Track B, #55). Payments verifies it (signature, amount, payee, validity window, unused nonce), asks risk to check the agent's mandate (Track C, #91; a stub until then), submits the transfer and returns the report with a `PAYMENT-RESPONSE` header holding the tx hash. The reply comes at submission, so the agent does not wait for finality; the charge is booked (3.2) only when its block is finalized, like every other movement (decision 0003), and moves to `failed` with nothing booked if the transfer fails. The charge goes through the outbox like any payment, so reconciliation and proof of reserves cover it.
+
+- **Gas key:** payments submits with its own key, `PAYMENTS_GAS_PRIVATE_KEY`, which holds only test ETH for gas. It is not a Safe owner and cannot move the treasury; `transferWithAuthorization` only moves what the agent signed, to our address.
 
 ### 3.8 AI assistant (January, #73, #78, #79)
 
@@ -206,6 +211,7 @@ Each ledger entry stores `prev_hash` and `hash = SHA-256(prev_hash || canonical 
 
 - **Payout fee:** 0.50 flat (`500000` in the smallest unit), so the fee and revenue entries are exercised.
 - **Approval expiry:** 24 hours from entering `awaiting_approval`; a scheduled job moves expired payouts and reverses their holds.
+- **Submission timeout:** a payout `approved` but not submitted within 24 hours (kill switch on, Safe error) moves to `failed` and its hold is reversed, so no payment can stay in `approved` forever.
 - **Build tool:** Gradle with the Kotlin DSL (decision 0012).
 
 ## 4. Track B: chain, settlement and security (Palak)
@@ -230,3 +236,5 @@ Each ledger entry stores `prev_hash` and `hash = SHA-256(prev_hash || canonical 
 - Payout fee: 0.50 flat, or none? (Track A proposes 0.50, section 3.9)
 - How long a payout may wait for approvals before it expires? (Track A proposes 24 hours, section 3.9)
 - Project name?
+- **How do review and approval decisions reach payments?** Nothing in interfaces 1 to 8 carries "reviewer approved", "reviewer rejected", "2 of 3 signatures collected" or "approver rejected", so payments cannot make the moves out of `in_review` and `awaiting_approval`. Track A proposes a `payouts.updates` topic from Track C (or extending `payouts.submitted` with a decision field), plus the reviewer endpoints in the API. To agree with Krishna.
+- **Mandate check for agent charges:** `risk.proto` has no call for it yet. Track A needs a `CheckMandate(agent_id, amount, payee)` RPC returning allow or deny with a reason. To agree with Krishna before January.
