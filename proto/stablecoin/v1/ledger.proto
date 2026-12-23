@@ -1,0 +1,52 @@
+syntax = "proto3";
+
+package stablecoin.v1;
+
+import "google/protobuf/timestamp.proto";
+import "stablecoin/v1/money.proto";
+
+// Interface 7. Owned by Track A (payments), read by Track B to build the
+// proof-of-reserves Merkle sum tree and to compare reserves with what we owe.
+//
+// Every ledger entry has an id (UUIDv7, as in PaymentEvent.ledger_entry_id)
+// and a seq: a gap-free number giving its position in the hash chain.
+service LedgerService {
+  rpc GetBalanceSnapshot(GetBalanceSnapshotRequest) returns (GetBalanceSnapshotResponse);
+}
+
+message GetBalanceSnapshotRequest {
+  // Ledger position (entry seq) to snapshot; 0 means the latest entry.
+  uint64 at_seq = 1;
+}
+
+message GetBalanceSnapshotResponse {
+  uint64 at_seq = 1;
+  // SHA-256 of the ledger head at that position (hash-chained ledger), as
+  // 64 lowercase hex characters. The same value Track A anchors on-chain.
+  string head_hash = 2;
+  // Every customer with a non-zero balance (available plus held).
+  repeated CustomerBalance balances = 3;
+  // What the platform owes: the sum over balances of (available + held),
+  // plus suspense. Nothing is counted twice, because held is each
+  // customer's own Payouts held account. Proof of reserves checks that the
+  // Merkle sum root over the customer leaves plus suspense equals this, and
+  // that on-chain reserves are at least this.
+  Amount total_liabilities = 4;
+  // Platform wallet account per chain, so reserves are checked per chain.
+  repeated ChainBalance platform_wallets = 5;
+  google.protobuf.Timestamp taken_at = 6;
+  // Suspense account: finalized deposits not yet attributed, and lawful
+  // freezes. Owed, but to no customer leaf in the Merkle sum tree.
+  Amount suspense = 7;
+}
+
+message CustomerBalance {
+  string customer_id = 1;
+  Amount available = 2; // Customer balance account
+  Amount held = 3; // this customer's Payouts held account
+}
+
+message ChainBalance {
+  Chain chain = 1;
+  Amount balance = 2; // the ledger's Platform wallet account for that chain
+}

@@ -1,6 +1,6 @@
 # 0001: One Spring Boot app with modules
 
-- Status: Proposed (confirm at kickoff)
+- Status: Replaced by 0004
 - Date: Dec 1, 2026
 - Owner: Zenish
 

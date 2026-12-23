@@ -1,0 +1,68 @@
+syntax = "proto3";
+
+package stablecoin.v1;
+
+import "google/protobuf/timestamp.proto";
+import "stablecoin/v1/money.proto";
+
+// Interface 3. Kafka topic `payments.events`, owned by Track A, written
+// only through the outbox. One event per state change.
+//
+// Kafka key: payment_id, so every event of one payment lands on the same
+// partition and arrives in order. Consumers keep an inbox of event_id and
+// skip repeats (effectively-once, decision 0008), and ignore an event whose
+// version is not higher than the last one they applied for that payment.
+message PaymentEvent {
+  string event_id = 1; // UUIDv7, unique per event
+  string payment_id = 2; // UUIDv7
+  PaymentState state = 3;
+  PaymentKind kind = 4;
+  string customer_id = 5;
+  Amount amount = 6;
+  Amount fee = 7;
+  Chain chain = 8;
+  string destination_address = 9;
+  google.protobuf.Timestamp occurred_at = 10;
+  string trace_id = 11; // W3C trace id, so one trace spans every service
+  string reason = 12; // set on REJECTED, EXPIRED and FAILED
+  string tx_hash = 13; // set from SUBMITTED on
+  PaymentState previous_state = 14; // UNSPECIFIED on the first event
+  uint64 version = 15; // 1 for the first event of a payment, +1 per move
+  string mandate_id = 16; // set on AGENT_CHARGE: the mandate risk checked
+  string ledger_entry_id = 17; // UUIDv7 of the ledger entry booked with this move, if any
+}
+
+enum PaymentKind {
+  PAYMENT_KIND_UNSPECIFIED = 0;
+  PAYMENT_KIND_DEPOSIT = 1;
+  PAYMENT_KIND_PAYOUT = 2;
+  // Plan v3 (decision 0011): an AI agent paid a paid endpoint over x402.
+  // Money comes in to the platform: RECEIVED, then SUBMITTED, then SETTLED.
+  PAYMENT_KIND_AGENT_CHARGE = 3;
+}
+
+// A payment only moves forward. Every move is one database transaction
+// with its ledger entry and its outbox row. Allowed moves:
+//
+//   payout:       RECEIVED -> IN_REVIEW | AWAITING_APPROVAL | REJECTED
+//                 IN_REVIEW -> AWAITING_APPROVAL | REJECTED
+//                 AWAITING_APPROVAL -> APPROVED | REJECTED | EXPIRED
+//                 APPROVED -> SUBMITTED | FAILED (not submitted within 24 h)
+//                 SUBMITTED -> SETTLED | FAILED
+//   deposit:      RECEIVED (seen) -> SETTLED (finalized) | FAILED (withdrawn)
+//   agent charge: RECEIVED -> SUBMITTED -> SETTLED | FAILED, or
+//                 RECEIVED -> REJECTED (verify or mandate check failed)
+enum PaymentState {
+  PAYMENT_STATE_UNSPECIFIED = 0;
+  PAYMENT_STATE_RECEIVED = 1;
+  PAYMENT_STATE_IN_REVIEW = 2; // balance held, waiting for manual review
+  PAYMENT_STATE_AWAITING_APPROVAL = 3; // balance held, waiting for 2 of 3
+  PAYMENT_STATE_APPROVED = 4;
+  PAYMENT_STATE_SUBMITTED = 5;
+  PAYMENT_STATE_SETTLED = 6;
+  PAYMENT_STATE_REJECTED = 7; // risk deny, review reject or approver reject
+  PAYMENT_STATE_EXPIRED = 8; // approvals not collected in time
+  // Failed on chain, approved but never submitted within 24 h (kill switch
+  // on, Safe error), or a deposit's block was reorged out.
+  PAYMENT_STATE_FAILED = 9;
+}

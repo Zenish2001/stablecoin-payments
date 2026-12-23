@@ -1,0 +1,585 @@
+openapi: 3.1.0
+info:
+  title: Stablecoin Payments API (draft for the Dec 13 design review)
+  version: 0.2.0
+  description: |
+    Interface 1 (Payments API, Track A) and interface 8 (Approvals API, Track C).
+    Every amount is a string of decimal digits in the token's smallest unit
+    (6 decimals): "1000000" is 1.00. Never a number with a fraction.
+    Every id is a UUIDv7 (time-ordered). Errors use RFC 9457 problem details.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: http://localhost:8080/v1
+security:
+  - apiKey: []
+tags:
+  - name: payments
+    description: Track A, services/payments
+  - name: customers
+    description: Track A, services/payments
+  - name: approvals
+    description: Track C, services/signer
+  - name: ledger
+    description: Track A, services/payments
+  - name: agent-payments
+    description: Track A, services/payments; x402 paid endpoints (decision 0011)
+paths:
+  /payments:
+    get:
+      tags: [payments]
+      operationId: listPayments
+      summary: List payments, newest first (dashboard)
+      parameters:
+        - name: customerId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: state
+          in: query
+          schema:
+            $ref: '#/components/schemas/PaymentState'
+        - name: kind
+          in: query
+          schema:
+            $ref: '#/components/schemas/PaymentKind'
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: cursor
+          in: query
+          description: The nextCursor of the previous page
+          schema:
+            type: string
+      responses:
+        '200':
+          description: One page of payments
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Payment'
+                  nextCursor:
+                    type: [string, 'null']
+                    description: Absent or null on the last page
+        '400':
+          description: Unknown filter value or invalid cursor
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [payments]
+      operationId: createPayout
+      summary: Request a payout
+      description: |
+        A repeated Idempotency-Key returns the first response unchanged, with
+        the same status code. The same key with a different body returns 422.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 16
+            maxLength: 64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PayoutRequest'
+      responses:
+        '201':
+          description: Payment created; risk decision already applied
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: A request with the same Idempotency-Key is still being processed; retry later
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: |
+            Idempotency-Key reused with a different body, invalid amount,
+            or balance too low for amount plus fee
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /payments/{id}:
+    get:
+      tags: [payments]
+      operationId: getPayment
+      summary: Get one payment with its history
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: The payment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /customers/{id}/wallet-challenges:
+    post:
+      tags: [customers]
+      operationId: createWalletChallenge
+      summary: Get a one-time message the customer signs to prove they own a wallet
+      description: |
+        Returns a message containing a fresh nonce, valid for 10 minutes and
+        usable once. The customer signs it with the wallet (EIP-191
+        personal_sign) and sends the signature to registerWallet.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [chain, address]
+              properties:
+                chain:
+                  $ref: '#/components/schemas/Chain'
+                address:
+                  $ref: '#/components/schemas/Address'
+      responses:
+        '201':
+          description: The message to sign
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [nonce, message, expiresAt]
+                properties:
+                  nonce:
+                    type: string
+                  message:
+                    type: string
+                    description: For example "Register 0xabc… as a deposit wallet for customer <id> on sepolia. Nonce <nonce>"
+                  expiresAt:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /customers/{id}/wallets:
+    post:
+      tags: [customers]
+      operationId: registerWallet
+      summary: Register a wallet the customer sends deposits from (version 1 attribution)
+      description: |
+        The customer must prove they control the address, or anyone could
+        register someone else's wallet and be credited with its deposits.
+        The signature must recover to `address` over the message from
+        createWalletChallenge, and the nonce must be unused and unexpired.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [chain, address, nonce, signature]
+              properties:
+                chain:
+                  $ref: '#/components/schemas/Chain'
+                address:
+                  $ref: '#/components/schemas/Address'
+                nonce:
+                  type: string
+                  description: From createWalletChallenge
+                signature:
+                  $ref: '#/components/schemas/Signature'
+      responses:
+        '201':
+          description: Registered
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          description: Signature does not match the address, or the nonce is unknown, used or expired
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: The address already belongs to another customer
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /customers/{id}/balance:
+    get:
+      tags: [customers]
+      operationId: getBalance
+      summary: Balance from ledger entries, never from a stored total
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: The balance
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [customerId, available, held]
+                properties:
+                  customerId:
+                    type: string
+                  available:
+                    $ref: '#/components/schemas/Amount'
+                  held:
+                    $ref: '#/components/schemas/Amount'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /ledger/verify:
+    get:
+      tags: [ledger]
+      operationId: verifyLedger
+      summary: Recompute the hash chain over every ledger entry (January)
+      description: |
+        Each entry stores the SHA-256 of the previous entry, in seq order.
+        Any row edited in the database breaks the chain from that entry on.
+      responses:
+        '200':
+          description: Result of the check
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [valid, entriesChecked, headSeq, headHash]
+                properties:
+                  valid:
+                    type: boolean
+                  entriesChecked:
+                    type: integer
+                    minimum: 0
+                  headSeq:
+                    type: integer
+                    minimum: 0
+                    description: Position of the last entry in the hash chain
+                  headHash:
+                    type: string
+                    pattern: '^[0-9a-f]{64}$'
+                  firstBrokenSeq:
+                    type: [integer, 'null']
+                    description: Position of the first entry that fails; set only when valid is false
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /reports/settlement:
+    get:
+      tags: [agent-payments]
+      operationId: getSettlementReport
+      summary: A paid endpoint an AI agent pays for per call over x402 (January)
+      description: |
+        Without a valid payment the server answers 402 with a base64 JSON
+        PAYMENT-REQUIRED header (amount, token, chain, payTo). The agent
+        retries with a PAYMENT-SIGNATURE header holding an EIP-3009
+        transferWithAuthorization. The server verifies it, runs the risk
+        mandate check and submits the transfer, then returns the data with a
+        PAYMENT-RESPONSE header holding the transaction hash. The reply comes
+        once the transfer is submitted, not finalized: the agent_charge
+        payment is booked in the ledger only when its block is finalized
+        (decision 0003), and moves to failed, with nothing booked, if the
+        transfer fails. See the x402 spec.
+      security: []
+      parameters:
+        - name: PAYMENT-SIGNATURE
+          in: header
+          required: false
+          description: Base64 x402 payment payload (scheme exact, EIP-3009)
+          schema:
+            type: string
+        - name: date
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Paid; the report
+          headers:
+            PAYMENT-RESPONSE:
+              description: Base64 x402 settlement response with the tx hash
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [date, payments, settled]
+                properties:
+                  date:
+                    type: string
+                    format: date
+                  payments:
+                    type: integer
+                    minimum: 0
+                  settled:
+                    $ref: '#/components/schemas/Amount'
+        '402':
+          description: Payment required, or the payment failed verification or the mandate check
+          headers:
+            PAYMENT-REQUIRED:
+              description: Base64 x402 payment requirements
+              required: true
+              schema:
+                type: string
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /approvals:
+    get:
+      tags: [approvals]
+      operationId: listApprovals
+      summary: Payouts waiting for review or for approver signatures
+      responses:
+        '200':
+          description: The queue
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Approval'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /approvals/{id}/signatures:
+    post:
+      tags: [approvals]
+      operationId: addSignature
+      summary: Add an approver's EIP-712 signature over the Safe transaction hash
+      description: |
+        Refused if the signer is not a Safe owner, already signed, or is the
+        person who requested the payout.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [signer, signature]
+              properties:
+                signer:
+                  $ref: '#/components/schemas/Address'
+                signature:
+                  $ref: '#/components/schemas/Signature'
+      responses:
+        '201':
+          description: Signature stored
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Not allowed to sign this payout
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The payout is not awaiting approval
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+components:
+  securitySchemes:
+    apiKey:
+      type: apiKey
+      in: header
+      name: X-Api-Key
+  responses:
+    Unauthorized:
+      description: Missing or wrong API key
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: No such resource
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  schemas:
+    Amount:
+      type: string
+      pattern: '^[0-9]{1,30}$'
+      description: Whole number in the smallest unit (6 decimals)
+      examples: ['100500000']
+    Address:
+      type: string
+      pattern: '^0x[0-9a-fA-F]{40}$'
+    Signature:
+      type: string
+      description: 65-byte ECDSA signature (r, s, v) as hex
+      pattern: '^0x[0-9a-fA-F]{130}$'
+    Chain:
+      type: string
+      description: anvil is the local test chain (chain id 31337), for tests only
+      enum: [sepolia, base-sepolia, anvil]
+    PaymentState:
+      type: string
+      enum: [received, in_review, awaiting_approval, approved, submitted, settled, rejected, expired, failed]
+    PaymentKind:
+      type: string
+      enum: [deposit, payout, agent_charge]
+    StateChange:
+      type: object
+      required: [state, at]
+      properties:
+        state:
+          $ref: '#/components/schemas/PaymentState'
+        at:
+          type: string
+          format: date-time
+        reason:
+          type: string
+    PayoutRequest:
+      type: object
+      required: [customerId, amount, chain, destination]
+      properties:
+        customerId:
+          type: string
+          format: uuid
+        amount:
+          $ref: '#/components/schemas/Amount'
+        chain:
+          $ref: '#/components/schemas/Chain'
+        destination:
+          $ref: '#/components/schemas/Address'
+        travelRule:
+          type: object
+          description: Required from January for 3,000.00 (3000000000) or more
+          properties:
+            originatorName:
+              type: string
+            originatorAccount:
+              type: string
+            beneficiaryName:
+              type: string
+            beneficiaryAccount:
+              type: string
+    Payment:
+      type: object
+      required: [id, kind, state, customerId, amount, fee, chain, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          $ref: '#/components/schemas/PaymentKind'
+        state:
+          $ref: '#/components/schemas/PaymentState'
+        customerId:
+          type: string
+          format: uuid
+        amount:
+          $ref: '#/components/schemas/Amount'
+        fee:
+          $ref: '#/components/schemas/Amount'
+        chain:
+          $ref: '#/components/schemas/Chain'
+        destination:
+          $ref: '#/components/schemas/Address'
+        txHash:
+          type: string
+        risk:
+          type: object
+          properties:
+            decision:
+              type: string
+              enum: [allow, deny, review]
+            score:
+              type: integer
+              minimum: 0
+              maximum: 1000
+            reasons:
+              type: array
+              items:
+                type: string
+        history:
+          type: array
+          description: Every state change, oldest first
+          items:
+            $ref: '#/components/schemas/StateChange'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    Approval:
+      type: object
+      required: [paymentId, state, safeTxHash, signatures]
+      properties:
+        paymentId:
+          type: string
+          format: uuid
+        state:
+          type: string
+          enum: [in_review, awaiting_approval]
+        safeTxHash:
+          type: string
+        signatures:
+          type: array
+          items:
+            $ref: '#/components/schemas/Address'
+    Problem:
+      type: object
+      description: RFC 9457 problem details
+      required: [title, status]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string

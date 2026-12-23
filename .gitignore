@@ -4,10 +4,23 @@
 keystore/
 
 # Java (Gradle or Maven)
-backend/build/
-backend/.gradle/
-backend/target/
+services/payments/build/
+services/payments/.gradle/
+services/payments/target/
 *.class
+
+# Go
+services/chain/bin/
+*.test
+coverage.out
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
 
 # Foundry
 contracts/out/
@@ -15,9 +28,17 @@ contracts/cache/
 contracts/broadcast/*/31337/
 contracts/broadcast/**/dry-run/
 
-# Dashboard (later)
+# Node and Next.js
 node_modules/
 dist/
+web/.next/
+web/out/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
 
 # IDE and OS
 .idea/
