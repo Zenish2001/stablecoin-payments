@@ -16,6 +16,8 @@ service LedgerService {
 
 message GetBalanceSnapshotRequest {
   // Ledger position (entry seq) to snapshot; 0 means the latest entry.
+  // A past at_seq counts only entries with seq <= at_seq, so the same
+  // at_seq always gives the same snapshot.
   uint64 at_seq = 1;
 }
 
@@ -46,7 +48,25 @@ message CustomerBalance {
   Amount held = 3; // this customer's Payouts held account
 }
 
+// The ledger books a chain movement only when its block is finalized
+// (decision 0003), but tokens leave the wallet when the transaction is
+// mined. To compare like with like, Track B reads the on-chain balance at
+// booked_through_block, not at the chain head.
+//
+// Payments books finalized `chain.transfers` in block order per chain (the
+// topic is keyed by chain), and each ledger entry booked from a transfer
+// stores its block_number and log_index, so these fields are exact for any
+// at_seq, not only the latest.
 message ChainBalance {
   Chain chain = 1;
   Amount balance = 2; // the ledger's Platform wallet account for that chain
+  // Every finalized transfer on this chain up to and including this block
+  // is in balance, except as described by booked_through_log_index.
+  uint64 booked_through_block = 3;
+  // The last transfer booked in booked_through_block. Normally that block's
+  // last transfer touching our wallet; if a snapshot lands between two
+  // transfers of one block, the indexer subtracts the later ones from the
+  // on-chain balance at that block. 0 with booked_through_block 0 means
+  // nothing has been booked on this chain yet.
+  uint32 booked_through_log_index = 4;
 }

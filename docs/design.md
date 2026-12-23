@@ -78,7 +78,7 @@ Numbers in brackets are the eight interfaces in section 2. Dashed lines are Janu
 
 1. Payments API (A): `docs/openapi.yaml`, `POST /payments` with `Idempotency-Key`, `GET /payments/{id}`, wallet registration.
 2. Risk check (C, called by A): `proto/stablecoin/v1/risk.proto`, allow, deny or review with score and reasons.
-3. `payments.events` (A, read by B and C): `payment_events.proto`.
+3. `payments.events` (A, read by B and C): `payment_events.proto`. The reconciler reads the ledger side from its `settled` events (3.4).
 4. `chain.transfers` (B, read by A): `chain_transfers.proto`, seen, finalized or withdrawn.
 5. `payouts.submitted` (C, read by A): `payouts.proto`.
 6. `recon.results` (B, read by A and the dashboard): `recon.proto`.
@@ -133,7 +133,7 @@ Double entry: every ledger entry has two or more lines whose debits equal their 
 | Event | Debit | Credit | Amount |
 |---|---|---|---|
 | Deposit finalized, sender is a registered wallet | Platform wallet (chain) | Customer balance | deposit |
-| Deposit finalized, sender unknown | Platform wallet (chain) | Suspense | deposit |
+| Deposit finalized, sender unknown (and no payment matches, 3.4) | Platform wallet (chain) | Suspense | deposit |
 | Operator assigns a suspense deposit | Suspense | Customer balance | deposit |
 | Payout passes risk (allow or review) | Customer balance | Payouts held | amount + fee |
 | Payout rejected, expired or failed | Payouts held | Customer balance | amount + fee |
@@ -170,6 +170,14 @@ Proven by: the same key sent 100 times in parallel gives one payment and 100 ide
 - **Outbox:** the same transaction that changes a payment inserts a row into `outbox(id, aggregate_id, type, payload, created_at)`, with `payload` the serialized `PaymentEvent`. Debezium's PostgreSQL connector reads the write-ahead log (`wal_level=logical`, already set in `docker-compose.yml`) and its outbox event router publishes each row to `payments.events`, keyed by `payment_id` so one payment's events stay in order on one partition. Fallback if Debezium costs too much time: a poller that reads unsent rows `FOR UPDATE SKIP LOCKED` every 500 ms.
 - **Inbox:** every consumer, in every service, has `inbox(consumer, event_id)` as a primary key and inserts into it in the same transaction as its own change. A duplicate insert means the event was already handled: skip it and commit.
 - **What payments consumes:** `chain.transfers` (Track B: credit deposits, settle or fail payouts and agent charges), `payouts.submitted` (Track C: move `approved` to `submitted`, store the tx hash) and `recon.results` (Track B: store each run's result, which the assistant's recon tool reads).
+- **Matching a finalized transfer** (from `chain.transfers`), in this order, so nothing is booked twice:
+  1. **A payment of ours:** the `tx_hash` matches a submitted payout (stored from `payouts.submitted`) or a submitted agent charge (stored by payments before it answers the agent, 3.7), with the same chain, wallet, direction and amount. Settle that payment. An x402 charge arrives from an unregistered address, so without this step it would also be credited to Suspense.
+  2. **Incoming from a registered wallet:** a deposit to that customer. In version 1 the indexer leaves `customer_id` empty and payments looks up the sender itself.
+  3. **Any other incoming transfer:** a deposit to Suspense, still as a deposit payment (empty `customer_id`), so the reconciler sees it.
+  4. **Any other outgoing transfer** from the platform wallet: first retry briefly, in case its `payouts.submitted` event is still on the way (finality takes about 13 minutes, so this is rare). If still unmatched, nothing is booked; it raises an alert, and the reconciler reports it as missing in the ledger.
+
+  Each booked entry stores the transfer's chain, `block_number` and `log_index`, and payments books `chain.transfers` in block order per chain (the topic is keyed by chain). That is what lets the balance snapshot (interface 7) give the last booked block per chain, so proof of reserves reads the chain at that block instead of the head and payouts mined but not yet finalized do not look like missing reserves.
+- **What the reconciler reads:** the ledger side is the `settled` events on `payments.events`. Each one carries `tx_hash`, `log_index` and `block_number`, so every on-chain transfer matches exactly one entry.
 - **Topic settings:** 3 partitions each; replication factor and minimum in-sync replicas 1, because we run one broker. Kafka 4.3 (the version in `docker-compose.yml`) share groups are used only for the webhook worker queue (stretch), where order does not matter.
 
 We say **effectively-once** everywhere: delivery is at least once, the inbox makes repeats harmless.
@@ -197,6 +205,7 @@ Each ledger entry stores `prev_hash` and `hash = SHA-256(prev_hash || canonical 
 
 `GET /v1/reports/settlement` is a paid endpoint. Without payment it answers 402 with a base64 `PAYMENT-REQUIRED` header (amount, token, chain, pay-to address). The agent retries with `PAYMENT-SIGNATURE`, an EIP-3009 `transferWithAuthorization` signed for exactly that amount (Track B, #55). Payments verifies it (signature, amount, payee, validity window, unused nonce), asks risk to check the agent's mandate (Track C, #91; a stub until then), submits the transfer and returns the report with a `PAYMENT-RESPONSE` header holding the tx hash. The reply comes at submission, so the agent does not wait for finality; the charge is booked (3.2) only when its block is finalized, like every other movement (decision 0003), and moves to `failed` with nothing booked if the transfer fails. The charge goes through the outbox like any payment, so reconciliation and proof of reserves cover it.
 
+- **Signature domain:** the 402 response and the token must use the same EIP-712 domain, or every agent signature fails. Proposal: `name` = the token's `name()`, `version` = `"1"`, plus `chainId` and the token address; Track B confirms it in #55. Payments checks nonces with the token's standard `authorizationState()`.
 - **Gas key:** payments submits with its own key, `PAYMENTS_GAS_PRIVATE_KEY`, which holds only test ETH for gas. It is not a Safe owner and cannot move the treasury; `transferWithAuthorization` only moves what the agent signed, to our address.
 
 ### 3.8 AI assistant (January, #73, #78, #79)
@@ -237,4 +246,5 @@ Each ledger entry stores `prev_hash` and `hash = SHA-256(prev_hash || canonical 
 - How long a payout may wait for approvals before it expires? (Track A proposes 24 hours, section 3.9)
 - Project name?
 - **How do review and approval decisions reach payments?** Nothing in interfaces 1 to 8 carries "reviewer approved", "reviewer rejected", "2 of 3 signatures collected" or "approver rejected", so payments cannot make the moves out of `in_review` and `awaiting_approval`. Track A proposes a `payouts.updates` topic from Track C (or extending `payouts.submitted` with a decision field), plus the reviewer endpoints in the API. To agree with Krishna.
+- **Lawful seizures and reconciliation:** a seizure moves tokens on chain but is not a payment, so it has no `settled` event for the reconciler to match. Track A proposes emitting it as a payment event of a new kind, or the reconciler reading seizures from the compliance log (#88). To agree with Palak.
 - **Mandate check for agent charges:** `risk.proto` has no call for it yet. Track A needs a `CheckMandate(agent_id, amount, payee)` RPC returning allow or deny with a reason. To agree with Krishna before January.

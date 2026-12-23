@@ -12,6 +12,10 @@ import "stablecoin/v1/money.proto";
 // partition and arrives in order. Consumers keep an inbox of event_id and
 // skip repeats (effectively-once, decision 0008), and ignore an event whose
 // version is not higher than the last one they applied for that payment.
+//
+// The reconciler (Track B) reads the ledger side from here: every SETTLED
+// event of a deposit, payout or agent charge is one booked chain movement,
+// identified by (chain, tx_hash, log_index), with the block it was in.
 message PaymentEvent {
   string event_id = 1; // UUIDv7, unique per event
   string payment_id = 2; // UUIDv7
@@ -30,6 +34,10 @@ message PaymentEvent {
   uint64 version = 15; // 1 for the first event of a payment, +1 per move
   string mandate_id = 16; // set on AGENT_CHARGE: the mandate risk checked
   string ledger_entry_id = 17; // UUIDv7 of the ledger entry booked with this move, if any
+  // Set on SETTLED (and on a deposit's RECEIVED): with tx_hash, the exact
+  // token transfer, since one transaction can hold several.
+  uint32 log_index = 18;
+  uint64 block_number = 19; // set with log_index; lets recon pick a block range
 }
 
 enum PaymentKind {
