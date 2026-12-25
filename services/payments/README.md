@@ -20,7 +20,9 @@ Needs JDK 25 and Docker.
 ./gradlew bootRun    # needs PostgreSQL from docker compose (repo root: docker compose up -d postgres)
 ```
 
-Health check: http://localhost:8080/actuator/health. Settings come from environment variables: `DATABASE_URL`, `DATABASE_USER`, `POSTGRES_PASSWORD`, `PORT`.
+Or run it with everything else from the repo root: `docker compose up --build`. It builds `services/payments/Dockerfile` and connects to PostgreSQL and the OpenTelemetry collector.
+
+Health check: http://localhost:8080/actuator/health. Traces: http://localhost:16686 (Jaeger), service `payments`; the trace id is also in every log line. Settings come from environment variables: `DATABASE_URL`, `DATABASE_USER`, `POSTGRES_PASSWORD`, `PORT`, `OTEL_EXPORTER_OTLP_ENDPOINT`.
 
 Rules for this folder:
 

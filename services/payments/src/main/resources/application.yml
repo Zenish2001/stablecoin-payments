@@ -21,3 +21,24 @@ management:
     health:
       probes:
         enabled: true
+  # Tracing (#21): every HTTP request becomes a span (outgoing calls join the
+  # same trace as they are added), sent over
+  # OTLP to the collector in docker-compose, which forwards it to Jaeger.
+  # The trace id also appears in every log line.
+  tracing:
+    sampling:
+      probability: 1.0
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318}/v1/traces
+  # The collector only has a traces pipeline until week 9 (Prometheus).
+  otlp:
+    metrics:
+      export:
+        enabled: false
+  logging:
+    export:
+      otlp:
+        enabled: false

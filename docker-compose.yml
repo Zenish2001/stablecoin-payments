@@ -1,6 +1,6 @@
 # Local stack (Track A owns this file; post in the group chat before changing it).
-# Infrastructure only for now; each service joins here when its skeleton
-# exists (week 3), and Debezium (Kafka Connect) joins in week 4.
+# Each service joins here when its skeleton exists (week 3); payments is in.
+# Debezium (Kafka Connect) joins in week 4.
 services:
   postgres:
     image: postgres:18
@@ -61,6 +61,21 @@ services:
             --create --if-not-exists --topic "$$t" --partitions 3 --replication-factor 1
         done
     restart: "no"
+
+  payments:
+    build: services/payments
+    environment:
+      DATABASE_URL: jdbc:postgresql://postgres:5432/payments
+      DATABASE_USER: payments
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-payments}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    ports:
+      - "8080:8080" # Payments API; health at /actuator/health
+    depends_on:
+      postgres:
+        condition: service_healthy
+      otel-collector:
+        condition: service_started
 
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.166.0
