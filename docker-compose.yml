@@ -63,12 +63,17 @@ services:
     restart: "no"
 
   payments:
-    build: services/payments
+    build:
+      context: .
+      dockerfile: services/payments/Dockerfile
     environment:
       DATABASE_URL: jdbc:postgresql://postgres:5432/payments
       DATABASE_USER: payments
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-payments}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      # Krishna's risk service (#25) joins as `risk` on port 9090. Until then a
+      # payout's risk check fails closed: nothing is held or approved.
+      RISK_GRPC_TARGET: risk:9090
     ports:
       - "8080:8080" # Payments API; health at /actuator/health
     depends_on:

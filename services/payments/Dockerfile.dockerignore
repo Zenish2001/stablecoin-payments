@@ -1,0 +1,7 @@
+# Only what the payments image needs from the repo root.
+**
+!proto/**
+!services/payments/gradlew
+!services/payments/gradle/**
+!services/payments/*.gradle.kts
+!services/payments/src/**

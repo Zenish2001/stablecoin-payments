@@ -20,9 +20,9 @@ Needs JDK 25 and Docker.
 ./gradlew bootRun    # needs PostgreSQL from docker compose (repo root: docker compose up -d postgres)
 ```
 
-Or run it with everything else from the repo root: `docker compose up --build`. It builds `services/payments/Dockerfile` and connects to PostgreSQL and the OpenTelemetry collector.
+Or run it with everything else from the repo root: `docker compose up --build`. It builds `services/payments/Dockerfile` from the repo root (the gRPC code is generated from the shared `proto/` folder) and connects to PostgreSQL, the OpenTelemetry collector and the risk service.
 
-Health check: http://localhost:8080/actuator/health. Traces: http://localhost:16686 (Jaeger), service `payments`; the trace id is also in every log line. Settings come from environment variables: `DATABASE_URL`, `DATABASE_USER`, `POSTGRES_PASSWORD`, `PORT`, `OTEL_EXPORTER_OTLP_ENDPOINT`.
+Health check: http://localhost:8080/actuator/health. Traces: http://localhost:16686 (Jaeger), service `payments`; the trace id is also in every log line. Settings come from environment variables: `DATABASE_URL`, `DATABASE_USER`, `POSTGRES_PASSWORD`, `PORT`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `RISK_GRPC_TARGET` (default `localhost:9090`), `RISK_DEADLINE` (default `2s`; past it, the risk check fails closed).
 
 Rules for this folder:
 

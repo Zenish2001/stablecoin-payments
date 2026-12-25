@@ -5,12 +5,26 @@ spring:
     url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/payments}
     username: ${DATABASE_USER:payments}
     password: ${POSTGRES_PASSWORD:payments}
+  grpc:
+    client:
+      channel:
+        # Risk service (Track C, interface 2). Plain text inside the local
+        # network; TLS comes with Kubernetes in week 9.
+        risk:
+          target: ${RISK_GRPC_TARGET:localhost:9090}
+          ssl:
+            enabled: false
   flyway:
     # Migrations are named by timestamp: V20261221_1030__create_ledger.sql
     locations: classpath:db/migration
 
 server:
   port: ${PORT:8080}
+
+payments:
+  risk:
+    # How long one CheckPayout may take before payments gives up (fails closed).
+    deadline: ${RISK_DEADLINE:2s}
 
 management:
   endpoints:
