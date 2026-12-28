@@ -176,7 +176,7 @@ We say **effectively-once** everywhere: delivery is at least once, the inbox mak
 
 ### 3.5 Hash-chained ledger (January, #59)
 
-Each ledger entry stores `prev_hash` and `hash = SHA-256(prev_hash || canonical bytes of the entry and its lines)`, with the first entry chained to 32 zero bytes. Entries are appended under an advisory lock, which also assigns each entry its `seq`, so the chain has one order: by seq. `GET /v1/ledger/verify` recomputes the chain and returns the seq of the first broken entry; a test edits one amount directly in PostgreSQL and expects verification to fail from that entry on. The head hash goes into the balance snapshot (interface 7) for Palak's proof of reserves, and, as a stretch, is anchored daily in Palak's reserve-root contract (#60).
+Each ledger entry stores `prev_hash` and `hash = SHA-256(prev_hash || canonical bytes of the entry and its lines)`, with the first entry chained to 32 zero bytes. Entries are appended under the row lock of a one-row `ledger_head` table (`UPDATE ledger_head SET last_seq = last_seq + 1 RETURNING last_seq`), which also assigns each entry its `seq`, so the chain has one order: by seq. A rolled-back posting rolls its increment back too, so seq has no gaps, which a PostgreSQL sequence could not promise; `ledger_head` will also hold the head hash. `GET /v1/ledger/verify` recomputes the chain and returns the seq of the first broken entry; a test edits one amount directly in PostgreSQL and expects verification to fail from that entry on. The head hash goes into the balance snapshot (interface 7) for Palak's proof of reserves, and, as a stretch, is anchored daily in Palak's reserve-root contract (#60).
 
 ### 3.6 Crash points and how we prove recovery (January, #50 to #53)
 
