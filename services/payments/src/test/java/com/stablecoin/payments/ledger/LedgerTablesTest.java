@@ -12,18 +12,26 @@ import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * The shape of ledger_entry and ledger_line, tested with plain SQL so the
  * database's own rules are what is checked, not the Java code.
+ *
+ * Each test runs in one transaction that is rolled back at the end, so the
+ * commit-time rules (debits equal credits) never run here; those are tested
+ * with real commits in {@link LedgerSafetyTest}.
  */
 @SpringBootTest
 @Import(TestDatabase.class)
+@Transactional
 class LedgerTablesTest {
 
     private static final String TX = "0x" + "ab".repeat(32);
@@ -105,16 +113,16 @@ class LedgerTablesTest {
 
     // Amounts
 
-    @Test
-    void refusesZeroNegativeAndFractionalAmounts() {
-        for (String bad : List.of("0", "-5", "1.5", "0.000001", "1e78")) {
-            long seq = NEXT_SEQ.incrementAndGet();
-            UUID entry = insertPlainEntry(seq);
-            assertThatThrownBy(() -> insertLine(entry, seq, 1, accounts.suspense(), "credit", bad))
-                    .as("amount %s", bad)
-                    .isInstanceOf(DataIntegrityViolationException.class)
-                    .hasMessageContaining("ledger_line_amount_whole_positive");
-        }
+    // One test per amount: after a failed statement PostgreSQL refuses the
+    // rest of the transaction, so each bad amount needs its own.
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "-5", "1.5", "0.000001", "1e78"})
+    void refusesZeroNegativeFractionalAndOversizedAmounts(String bad) {
+        long seq = NEXT_SEQ.incrementAndGet();
+        UUID entry = insertPlainEntry(seq);
+        assertThatThrownBy(() -> insertLine(entry, seq, 1, accounts.suspense(), "credit", bad))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("ledger_line_amount_whole_positive");
     }
 
     // Transfers
